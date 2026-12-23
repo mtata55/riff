@@ -187,7 +187,12 @@ export function startLoopbackServer(opts?: { timeoutMs?: number }): Promise<Loop
       closed = true;
       if (timeoutHandle) clearTimeout(timeoutHandle);
       // Close after a short delay to ensure the response actually flushes.
-      setTimeout(() => server.close(), 100);
+      setTimeout(() => {
+        server.close();
+        // Browsers open spare connections and never use them; close() alone
+        // waits for those, which left `getriff login` hanging after "Done".
+        server.closeAllConnections();
+      }, 100);
     }
 
     server.on('error', (err) => {

@@ -1,6 +1,6 @@
 {
   "name": "getriff",
-  "version": "1.1.10",
+  "version": "1.1.11",
   "description": "Riff client: connects Claude Code, Claude Desktop, Gemini CLI and Codex CLI to a Riff server (hosted or self-hosted) for DMs, groups and collaborative specs.",
   "type": "module",
   "scripts": {

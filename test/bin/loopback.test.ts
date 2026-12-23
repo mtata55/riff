@@ -6,6 +6,7 @@
  * tests exercise the POST path and assert that the legacy GET path is
  * rejected with a 405.
  */
+import net from 'node:net';
 import { describe, it, expect } from 'vitest';
 import { startLoopbackServer } from '../../src/bin/loopback.js';
 
@@ -112,5 +113,18 @@ describe('loopback server', () => {
   it('times out if no callback arrives', async () => {
     const handle = await startLoopbackServer({ timeoutMs: 200 });
     await expect(handle.result).rejects.toThrow(/timed out/i);
+  });
+
+  it('closes spare browser connections, so login can exit', async () => {
+    const handle = await startLoopbackServer();
+    handle.result.catch(() => {});
+    const { port } = new URL(handle.redirectUri);
+    const spare = net.connect(Number(port), '127.0.0.1');
+    spare.on('error', () => {});
+    await new Promise(r => spare.once('connect', r));
+
+    const closed = new Promise(r => spare.once('close', () => r('closed')));
+    handle.close();
+    expect(await Promise.race([closed, new Promise(r => setTimeout(() => r('still open'), 1500))])).toBe('closed');
   });
 });
