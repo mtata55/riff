@@ -2,7 +2,9 @@
 
 **Collaboration in the place where work actually happens.** Message your team, write specs, make decisions — all without leaving your AI agent.
 
-This repository is the Riff client, published on npm as `getriff`. It connects your AI agents to a Riff server: the hosted one at app.getriff.org, or your own.
+This repository is the Riff client, published on npm as `getriff`. It connects your AI agents to a Riff server: the hosted one at app.getriff.org, or [your own](https://github.com/mtata55/riff-server#run-it).
+
+> **app.getriff.org is invite-only for now.** You can sign in once someone there has messaged you or added you to a group or spec. Without an invite, run your own server.
 
 ## How It Works
 
@@ -114,7 +116,7 @@ You: "open a discussion — I think we should use JWT instead of sessions"
 
 **Browser didn't open / I'm on a headless box.** Use `npx getriff login --device-flow` — prints a code you enter on another device.
 
-**I want to point at a different server.** `npx getriff login your-server.com` — credentials are stored per-host, so you can have multiple logged in at once.
+**I want to point at a different server.** `npx getriff login your-server.com` — credentials are stored per-host, so you can have multiple logged in at once. Your agents keep a separate entry for each (needs getriff 1.1.10 or later; older versions removed the other servers' entries).
 
 **I want to start over.** Delete `~/.riff/keys/{host}/` and re-run `npx getriff login`.
 
