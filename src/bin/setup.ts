@@ -68,17 +68,30 @@ Examples:
 }
 
 /**
+ * Is `name` a leftover of the entry we are about to write? Only the retired
+ * spec-collab* entries, and riff* entries for the same server under another
+ * name. Entries for other Riff servers are in use and must survive a login.
+ */
+function isStaleEntry(name: string, entry: unknown, keepName: string): boolean {
+  if (name.startsWith('spec-collab')) return true;
+  if (!name.startsWith('riff') || name === keepName) return false;
+  const { args, url } = (entry ?? {}) as { args?: unknown; url?: unknown };
+  const target = [url, ...(Array.isArray(args) ? args : [])].find(
+    (v): v is string => typeof v === 'string' && /^https?:\/\//.test(v),
+  );
+  return target !== undefined && mcpNameFromUrl(target) === keepName;
+}
+
+/**
  * Remove stale MCP entries from a JSON config file (Claude Code, Claude Desktop, or Gemini CLI).
- * Removes spec-collab* entries and riff-* entries that don't match keepName.
+ * See isStaleEntry for what counts as stale.
  * Returns list of removed entry names.
  */
 export function cleanOldMcpEntries(configPath: string, keepName: string): string[] {
   try {
     const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
     if (!config.mcpServers) return [];
-    const stale = Object.keys(config.mcpServers).filter(k =>
-      k.startsWith('spec-collab') || (k.startsWith('riff') && k !== keepName),
-    );
+    const stale = Object.keys(config.mcpServers).filter(k => isStaleEntry(k, config.mcpServers[k], keepName));
     if (stale.length === 0) return [];
     for (const k of stale) delete config.mcpServers[k];
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
@@ -90,16 +103,14 @@ export function cleanOldMcpEntries(configPath: string, keepName: string): string
 
 /**
  * Remove stale MCP entries from a Codex CLI TOML config.
- * Removes spec-collab* and riff-* entries that don't match keepName.
+ * See isStaleEntry for what counts as stale.
  */
 export function cleanOldCodexMcpEntries(configPath: string, keepName: string): string[] {
   try {
     const content = fs.readFileSync(configPath, 'utf-8');
     const config = TOML.parse(content) as Record<string, any>;
     if (!config.mcp_servers) return [];
-    const stale = Object.keys(config.mcp_servers).filter(k =>
-      k.startsWith('spec-collab') || (k.startsWith('riff') && k !== keepName),
-    );
+    const stale = Object.keys(config.mcp_servers).filter(k => isStaleEntry(k, config.mcp_servers[k], keepName));
     if (stale.length === 0) return [];
     for (const k of stale) delete config.mcp_servers[k];
     fs.writeFileSync(configPath, TOML.stringify(config as any));

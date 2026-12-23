@@ -128,21 +128,15 @@ describe('configureCodexCli', () => {
     expect(config.mcp_servers['riff-app-getriff-org']).toBeDefined();
   });
 
-  it('replaces existing riff section without duplicating', () => {
-    const codexDir = path.join(tmpHome, '.codex');
-    fs.mkdirSync(codexDir, { recursive: true });
-
-    // First configure
-    configureCodexCli('https://old.getriff.org', tmpHome);
-    // Second configure (should replace, not duplicate)
+  it('updates its own entry on a second login and keeps other Riff servers', () => {
+    configureCodexCli('https://my-server.com', tmpHome);
+    configureCodexCli('https://app.getriff.org', tmpHome);
     configureCodexCli('https://app.getriff.org', tmpHome);
 
     const config = TOML.parse(
-      fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf-8'),
+      fs.readFileSync(path.join(tmpHome, '.codex', 'config.toml'), 'utf-8'),
     ) as Record<string, any>;
-    const riffKeys = Object.keys(config.mcp_servers || {}).filter(k => k.startsWith('riff'));
-    // Should have exactly one: riff-app-getriff-org (old one was cleaned)
-    expect(riffKeys).toEqual(['riff-app-getriff-org']);
+    expect(Object.keys(config.mcp_servers).sort()).toEqual(['riff-app-getriff-org', 'riff-my-server-com']);
   });
 
   it('creates ~/.codex/ directory if missing', () => {
@@ -161,7 +155,8 @@ describe('cleanOldMcpEntries (JSON)', () => {
     fs.writeFileSync(configPath, JSON.stringify({
       mcpServers: {
         'spec-collab': { command: 'old' },
-        'riff-old-host': { command: 'old' },
+        'riff': { command: 'npx', args: ['-y', 'getriff@1.0.0', 'proxy', 'https://app.getriff.org'] },
+        'riff-my-server-com': { command: 'npx', args: ['-y', 'getriff@1.1.9', 'proxy', 'https://my-server.com'] },
         'riff-app-getriff-org': { command: 'keep' },
         'other-tool': { command: 'unrelated' },
       },
@@ -169,12 +164,14 @@ describe('cleanOldMcpEntries (JSON)', () => {
 
     const removed = cleanOldMcpEntries(configPath, 'riff-app-getriff-org');
     expect(removed).toContain('spec-collab');
-    expect(removed).toContain('riff-old-host');
+    expect(removed).toContain('riff'); // same server, older name
+    expect(removed).not.toContain('riff-my-server-com');
     expect(removed).not.toContain('riff-app-getriff-org');
 
     const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
     expect(config.mcpServers['riff-app-getriff-org']).toBeDefined();
     expect(config.mcpServers['other-tool']).toBeDefined();
+    expect(config.mcpServers['riff-my-server-com']).toBeDefined();
     expect(config.mcpServers['spec-collab']).toBeUndefined();
   });
 });
@@ -186,7 +183,8 @@ describe('cleanOldCodexMcpEntries (TOML)', () => {
       model: 'gpt-5.4',
       mcp_servers: {
         'spec-collab': { command: 'old' },
-        'riff-old-host': { command: 'old' },
+        'riff': { command: 'npx', args: ['-y', 'getriff@1.0.0', 'proxy', 'https://app.getriff.org'] },
+        'riff-my-server-com': { command: 'npx', args: ['-y', 'getriff@1.1.9', 'proxy', 'https://my-server.com'] },
         'riff-app-getriff-org': { command: 'keep' },
       },
     };
@@ -194,11 +192,13 @@ describe('cleanOldCodexMcpEntries (TOML)', () => {
 
     const removed = cleanOldCodexMcpEntries(configPath, 'riff-app-getriff-org');
     expect(removed).toContain('spec-collab');
-    expect(removed).toContain('riff-old-host');
+    expect(removed).toContain('riff'); // same server, older name
+    expect(removed).not.toContain('riff-my-server-com');
 
     const updated = TOML.parse(fs.readFileSync(configPath, 'utf-8')) as Record<string, any>;
     expect(updated.mcp_servers['riff-app-getriff-org']).toBeDefined();
     expect(updated.mcp_servers['spec-collab']).toBeUndefined();
+    expect(updated.mcp_servers['riff-my-server-com']).toBeDefined();
     expect(updated.model).toBe('gpt-5.4');
   });
 });

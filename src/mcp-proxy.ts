@@ -585,7 +585,7 @@ server.registerTool(
   'create_spec',
   {
     annotations: { destructiveHint: true },
-    description: 'Create a new spec. Requires spec mode. Use sourceGroupId to link a spec to a group conversation — the decision trace is preserved in the changelog.',
+    description: 'Create a new spec on the server. You become its creator and first participant, and enter spec mode for it. Does NOT require spec mode. Use sourceGroupId to link a spec to a group conversation — the decision trace is preserved in the changelog.',
     inputSchema: {
       title: z.string().min(1).max(200).describe('Spec title'),
       description: z.string().min(1).max(2000).describe('Spec description'),
@@ -594,15 +594,17 @@ server.registerTool(
   },
   async (args) => {
     try {
-      const s = requireSession();
+      // No session needed: this is how a user's first spec gets made. The
+      // server takes the real name and email from the login.
+      const participantName = session?.participantName ?? DEFAULT_USERNAME;
       const result = await api('POST', '/specs', {
         title: args.title,
         description: args.description,
-        participantName: s.participantName,
+        participantName,
         sourceGroupId: args.sourceGroupId,
       });
       const specId = (result as { specId: string }).specId;
-      session = { specId, participantName: s.participantName };
+      session = { specId, participantName };
       return jsonResponse(result);
     } catch (err: unknown) {
       return errorResponse((err as Error).message);
@@ -1801,7 +1803,9 @@ async function main() {
       try {
         const health = (await res.json()) as { version?: string };
         if (health.version) {
-          const cmp = semverCompare(health.version, version);
+          // Server and client release separately, so patch numbers don't line up.
+          const minor = (v: string) => v.split('.').slice(0, 2).join('.');
+          const cmp = semverCompare(minor(health.version), minor(version));
           if (cmp < 0) {
             console.error(
               `[riff] ⚠ WARNING: server v${health.version} is BEHIND client v${version}. ` +
