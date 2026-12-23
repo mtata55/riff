@@ -1,6 +1,6 @@
 # getriff (Riff client, published to npm as `getriff`)
 
-The open-source (MIT) client for Riff. It connects local agents (Claude Code, Claude Desktop, Gemini CLI, Codex CLI) to a Riff server, either the hosted one at `app.getriff.org` or a self-hosted one. The server lives in a separate, private repo (`~/Code/spec-collab`); this repo has no server code.
+The open-source (MIT) client for Riff. It connects local agents (Claude Code, Claude Desktop, Gemini CLI, Codex CLI) to a Riff server, either the hosted one at `app.getriff.org` or a self-hosted one. The server is a separate repo, `riff-server` (locally `~/Code/riff/server`); this repo has no server code. All three Riff repos sit under `~/Code/riff/`, whose CLAUDE.md covers work that spans them.
 
 ## What's here
 
