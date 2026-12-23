@@ -10,8 +10,9 @@ set -euo pipefail
 ART=dist/mcp-proxy.js
 SETUP=dist/bin/setup.js
 SANDBOX=dist/utils/path-sandbox.js
+STATUS=dist/utils/status-file.js
 
-for f in "$ART" "$SETUP" "$SANDBOX"; do
+for f in "$ART" "$SETUP" "$SANDBOX" "$STATUS"; do
   test -f "$f" || { echo "verify: run 'npm run build' first ($f missing)"; exit 1; }
 done
 
@@ -63,5 +64,6 @@ proxy_dh=$(grep -c "destructiveHint" "$ART" || true)
 [ "${proxy_dh:-0}" -ge 15 ] || fail "destructiveHint count low in proxy ($proxy_dh)"
 grep -q "expectedVersion" "$ART" || fail "expectedVersion missing in proxy"
 grep -Eq "mode: ?0o600" "$ART"   || fail "0600 atomic write missing in proxy"
+grep -Eq "mode: ?0o600" "$STATUS" || fail "0600 write missing in $STATUS"
 
 echo "verify-fix-claims: OK"

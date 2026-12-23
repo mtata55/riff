@@ -22,6 +22,7 @@ import os from 'node:os';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import TOML from '@iarna/toml';
+import { LEGACY_STATUS_FILE, STATUS_FILE } from '../utils/status-file.js';
 
 const DEFAULT_SERVER = 'https://app.getriff.org';
 
@@ -262,13 +263,18 @@ export function configureClaudeCode(serverUrl: string, forceStatusLine = false, 
     // Fresh settings file — fine
   }
 
-  if (!settings.statusLine || forceStatusLine) {
+  const keyDir = path.join(homeDir, '.riff', 'keys', new URL(serverUrl).hostname);
+  const statusCommand = (file: string) =>
+    `cat ${path.join(keyDir, file)} 2>/dev/null || echo "riff: connecting..."`;
+  // Commands written before v1.1.12 read a file that older clients still write to.
+  const isOldDefault = settings.statusLine?.command === statusCommand(LEGACY_STATUS_FILE);
+
+  if (!settings.statusLine || isOldDefault || forceStatusLine) {
     try {
-      const host = new URL(serverUrl).hostname;
-      const statusFilePath = path.join(homeDir, '.riff', 'keys', host, 'dm-status.txt');
       settings.statusLine = {
+        ...(isOldDefault ? settings.statusLine : {}),
         type: 'command',
-        command: `cat ${statusFilePath} 2>/dev/null || echo "riff: connecting..."`,
+        command: statusCommand(STATUS_FILE),
       };
       fs.writeFileSync(claudeSettingsPath, JSON.stringify(settings, null, 2) + '\n');
     } catch (err) {

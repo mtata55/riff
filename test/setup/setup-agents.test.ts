@@ -292,6 +292,28 @@ describe('configureClaudeCode', () => {
       args: ['-y', PINNED, 'proxy', 'http://localhost:3100', '--agent', 'claude-code'],
     });
   });
+
+  describe('status line', () => {
+    const settingsPath = () => path.join(tmpHome, '.claude', 'settings.json');
+    const command = (file: string) =>
+      `cat ${path.join(tmpHome, '.riff', 'keys', 'localhost', file)} 2>/dev/null || echo "riff: connecting..."`;
+    const configureWith = (statusLine: unknown) => {
+      fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+      fs.writeFileSync(settingsPath(), JSON.stringify({ statusLine }));
+      configureClaudeCode('http://localhost:3100', false, tmpHome);
+      return JSON.parse(fs.readFileSync(settingsPath(), 'utf-8')).statusLine;
+    };
+
+    it('moves the old default command to the new file', () => {
+      expect(configureWith({ type: 'command', command: command('dm-status.txt'), padding: 0 }))
+        .toEqual({ type: 'command', command: command('status-line.txt'), padding: 0 });
+    });
+
+    it('leaves a custom command alone', () => {
+      const custom = { type: 'command', command: '~/my-statusline.sh' };
+      expect(configureWith(custom)).toEqual(custom);
+    });
+  });
 });
 
 describe('isDirectExecution', () => {

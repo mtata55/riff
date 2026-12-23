@@ -291,6 +291,7 @@ async function resolveGroupId(groupId: string): Promise<string> {
 // revocation.
 
 import * as keystore from './bin/keystore.js';
+import { recordClientVersion, semverCompare, updateNeeded, writeStatusLine } from './utils/status-file.js';
 
 const SERVER_HOST = new URL(BASE_URL).hostname;
 // Kept for backward compat in places that still reference RIFF_KEY_DIR (status file path).
@@ -314,66 +315,53 @@ interface InboxTriage {
 let cachedTriage: InboxTriage | null = null;
 let pollingStarted = false;
 const POLL_INTERVAL = parseInt(process.env.RIFF_POLL_INTERVAL || process.env.SPEC_COLLAB_POLL_INTERVAL || '60', 10) * 1000;
-const STATUS_FILE_PATH = path.join(RIFF_KEY_DIR, 'dm-status.txt');
 
 // --- Update check ---
-let updateNotice: string | null = null;
-
-function semverCompare(a: string, b: string): number {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
+const CLIENT_VERSION: string = JSON.parse(
+  fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'),
+).version;
+let latestVersion: string | null = null;
 
 async function checkForUpdate(localVersion: string) {
   try {
     const res = await fetch('https://registry.npmjs.org/getriff/latest', { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return;
     const data = (await res.json()) as { version?: string };
-    if (data.version && semverCompare(localVersion, data.version) < 0) {
-      const upgradeCmd = isProxySubcommand
-        ? `npx getriff@latest login ${BASE_URL}`
-        : `git pull && npm run build`;
-      updateNotice = `⬆ v${data.version} available — ${upgradeCmd}`;
-      console.error(`[riff] update available: v${localVersion} → v${data.version}`);
-    } else {
-      updateNotice = null;
+    if (!data.version) return;
+    latestVersion = data.version;
+    if (semverCompare(localVersion, latestVersion) < 0) {
+      console.error(`[riff] update available: v${localVersion} → v${latestVersion}`);
     }
   } catch { /* silent — don't break anything */ }
 }
 
+// Evaluated on every write: another session may have been upgraded since the last one.
+function updateNotice(): string | null {
+  if (!latestVersion || !updateNeeded(RIFF_KEY_DIR, CLIENT_VERSION, latestVersion)) return null;
+  const upgradeCmd = isProxySubcommand
+    ? `npx getriff@latest login ${BASE_URL}`
+    : `git pull && npm run build`;
+  return `⬆ v${latestVersion} available — ${upgradeCmd}`;
+}
+
 function writeStatusFile(line: string) {
-  // NEW-2 (round-3 follow-up to PST-2026-017): the status file lives in the
-  // same per-host keystore directory we tightened to 0600 in v1.0.3, but
-  // writeFileSync without a mode option lands at the umask default (0644 on
-  // most systems). Tighten so other local users can't read DM count metadata.
-  // PST-2026-006 (v1.0.4): parent dir mode 0o700 too.
-  fs.mkdirSync(path.dirname(STATUS_FILE_PATH), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(STATUS_FILE_PATH, line, { mode: 0o600 });
-  try { fs.chmodSync(STATUS_FILE_PATH, 0o600); } catch { /* best-effort against umask */ }
+  try {
+    writeStatusLine(RIFF_KEY_DIR, line);
+  } catch (err) {
+    console.error(`[riff] could not write status line: ${(err as Error).message}`);
+  }
 }
 
 async function refreshTriage() {
+  let line: string;
   try {
     cachedTriage = (await api('GET', '/dm/triage')) as InboxTriage;
-    const line = updateNotice
-      ? `${cachedTriage.statusLine} | ${updateNotice}`
-      : cachedTriage.statusLine;
-    writeStatusFile(line);
+    line = cachedTriage.statusLine;
   } catch {
-    // Triage fetch failed — show offline status with update notice or login hint
-    if (updateNotice) {
-      writeStatusFile(`riff: offline | ${updateNotice}`);
-    } else if (!apiKey) {
-      writeStatusFile(`riff: not logged in — run: getriff login`);
-    } else {
-      writeStatusFile(`riff: offline`);
-    }
+    line = apiKey ? 'riff: offline' : 'riff: not logged in — run: getriff login';
   }
+  const notice = updateNotice();
+  writeStatusFile(notice ? `${line} | ${notice}` : line);
 }
 
 function startTriagePolling() {
@@ -492,7 +480,7 @@ async function api(method: string, path: string, body?: unknown): Promise<unknow
 
 function jsonResponse(data: unknown) {
   // PST-2026-016 / CHAIN-13-A: never inject ambient triage into tool responses.
-  // The status-line file at STATUS_FILE_PATH remains the sole DM-awareness channel
+  // The status-line file remains the sole DM-awareness channel
   // for the human operator. Agents must call dm_triage explicitly.
   return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
 }
@@ -1781,7 +1769,7 @@ server.registerTool(
 
 // --- Start ---
 async function main() {
-  const version = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version;
+  const version = CLIENT_VERSION;
   console.error(`[riff] proxy v${version} starting`);
   console.error(`[riff] server: ${BASE_URL}`);
   console.error(`[riff] agent: ${AGENT_NAME || '(not set)'}`);
@@ -1832,13 +1820,17 @@ async function main() {
     writeStatusFile(`riff: not logged in — run: getriff login`);
   }
 
-  // Check for client updates (fire-and-forget)
-  checkForUpdate(version);
-  setInterval(() => checkForUpdate(version), 30 * 60 * 1000).unref();
+  try { recordClientVersion(RIFF_KEY_DIR, version); } catch { /* only affects the update notice */ }
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error(`[riff] MCP transport connected ✓`);
+
+  setInterval(() => checkForUpdate(version), 30 * 60 * 1000).unref();
+  await checkForUpdate(version);
+  // Start now rather than after the first tool call: until this session writes
+  // the status line, it shows whatever an earlier session left there.
+  if (apiKey) startTriagePolling();
 }
 
 main().catch((err) => {
