@@ -40,7 +40,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mtata55/riff.git"
+    "url": "git+https://github.com/mtata55/riff.git"
   },
   "homepage": "https://app.getriff.org",
   "bugs": {
