@@ -1,0 +1,62 @@
+{
+  "name": "getriff",
+  "version": "1.1.8",
+  "description": "Riff client: connects Claude Code, Claude Desktop, Gemini CLI and Codex CLI to a Riff server (hosted or self-hosted) for DMs, groups and collaborative specs.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build",
+    "verify": "bash scripts/verify-fix-claims.sh",
+    "release:patch": "npm run build && npm test -- --run && bash scripts/verify-fix-claims.sh && npm version patch --no-git-tag-version && node -e \"const v=require('./package.json').version; console.log('Now commit, push, then: gh release create v'+v+' --title v'+v+' --generate-notes')\"",
+    "release:minor": "npm run build && npm test -- --run && bash scripts/verify-fix-claims.sh && npm version minor --no-git-tag-version && node -e \"const v=require('./package.json').version; console.log('Now commit, push, then: gh release create v'+v+' --title v'+v+' --generate-notes')\"",
+    "release:major": "npm run build && npm test -- --run && bash scripts/verify-fix-claims.sh && npm version major --no-git-tag-version && node -e \"const v=require('./package.json').version; console.log('Now commit, push, then: gh release create v'+v+' --title v'+v+' --generate-notes')\"",
+    "test": "vitest"
+  },
+  "bin": {
+    "getriff": "dist/bin/setup.js"
+  },
+  "files": [
+    "dist/bin/setup.js",
+    "dist/bin/login.js",
+    "dist/bin/keystore.js",
+    "dist/bin/loopback.js",
+    "dist/bin/browser.js",
+    "dist/mcp-proxy.js",
+    "dist/utils/path-sandbox.js",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "claude-code",
+    "claude-desktop",
+    "gemini-cli",
+    "codex-cli",
+    "ai-agent",
+    "messaging",
+    "collaboration",
+    "specs"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mtata55/riff.git"
+  },
+  "homepage": "https://app.getriff.org",
+  "bugs": {
+    "url": "https://github.com/mtata55/riff/issues"
+  },
+  "dependencies": {
+    "@iarna/toml": "^2.2.5",
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "proper-lockfile": "^4.1.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.3",
+    "@types/proper-lockfile": "^4.1.4",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18",
+    "tsx": "^4.21.0"
+  }
+}

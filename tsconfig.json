@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    // PST-2026-002 follow-up: strip comments from emitted .js files.
+    // Source retains the full engineering trace (PST IDs, threat model,
+    // documented remaining gaps) for git history and source reviewers.
+    // The shipped npm package (proxy-facing files only per package.json
+    // `files`) must not carry attacker-friendly design documentation —
+    // "known remaining gap" comments are a roadmap for future exploitation.
+    "removeComments": true
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "test"]
+}
