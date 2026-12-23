@@ -47,6 +47,16 @@ jobs:
           npm ci
           npm run build
 
-      - name: Publish with provenance
+      # Staged publishing: the trusted publisher on npm is stage-only, so CI can
+      # only upload the version into npm's staging area. It goes live when a
+      # maintainer approves it with 2FA on npmjs.com (Staged Packages tab) or
+      # with `npm stage approve`. CI cannot approve. Needs npm >= 11.15.0.
+      - name: Use an npm that supports staged publishing
         if: steps.check.outputs.exists == 'false'
-        run: npm publish --access public --provenance false
+        run: |
+          npm install -g "npm@^11.15.0"
+          npm --version
+
+      - name: Stage for maintainer approval
+        if: steps.check.outputs.exists == 'false'
+        run: npm stage publish --provenance false

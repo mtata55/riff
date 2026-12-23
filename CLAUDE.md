@@ -44,7 +44,8 @@ When the user says "release a patch / minor / major":
 4. Commit with a conventional-commit message explaining why; fold the version bump into it.
 5. `git push origin <default branch>` (triggers `ci.yml`).
 6. `gh release create vX.Y.Z --title vX.Y.Z --generate-notes`, matching `package.json#version` exactly. This triggers `publish.yml`.
-7. `gh run list --workflow=publish.yml --limit 1`, then `gh run watch <id> --exit-status`; must be green.
-8. `npm view getriff version` shows the new version (the registry can lag a few minutes).
+7. `gh run list --workflow=publish.yml --limit 1`, then `gh run watch <id> --exit-status`; must be green. Green means the version is **staged**, not live.
+8. **The user approves it.** npm's trusted publisher for `getriff` is stage-only (since 2026-12-23), so nothing CI or an agent does can make a version public. Ask the user to approve it on npmjs.com (`getriff` → Staged Packages → Approve, 2FA) or with `npm stage approve <stage-id>`. Never try to work around this, e.g. with a token or by re-enabling direct publish.
+9. After approval, `npm view getriff version` shows the new version (the registry can lag a few minutes).
 
 If any step fails: stop and report. Never force-push, never delete a release to retry, never skip `verify-fix-claims.sh`, never `--no-verify`.
