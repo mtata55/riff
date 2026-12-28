@@ -918,7 +918,7 @@ server.registerTool(
   {
     annotations: { destructiveHint: true },
     description:
-      'Add one or more participants to the current spec and send them a single email notification. They\'ll start receiving discussion notifications immediately. They can enter spec mode with `/spec {specId}` to participate.',
+      'Add participants to the current spec. Return each private inviteUrl and expiresAt to the creator. Share only with permission. If requiresExistingAccount is true, the recipient must already have an account and sign in first. If signInConfigured is false, ask the owner to configure sign-in. Check emailSent before claiming delivery.',
     inputSchema: {
       participants: z.array(z.object({
         name: z.string().min(1).max(50).describe('Participant name'),
