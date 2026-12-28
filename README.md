@@ -134,6 +134,10 @@ You: "open a discussion — I think we should use JWT instead of sessions"
 
 Questions or issues: email [support@getriff.org](mailto:support@getriff.org). Developers can also file issues at [github.com/mtata55/riff](https://github.com/mtata55/riff).
 
+## Credits
+
+Riff was built by [Meheryar Tata](https://github.com/mtata55), [Prasanna Krishnamoorthy](https://github.com/Prasanna79) and [Vivek Khandelwal](https://www.linkedin.com/in/khandelwalvivek/).
+
 ## License
 
 MIT
