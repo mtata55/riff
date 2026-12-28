@@ -17,6 +17,8 @@
  */
 
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
 import { execSync } from 'node:child_process';
@@ -83,42 +85,126 @@ function isStaleEntry(name: string, entry: unknown, keepName: string): boolean {
   return target !== undefined && mcpNameFromUrl(target) === keepName;
 }
 
-/**
- * Remove stale MCP entries from a JSON config file (Claude Code, Claude Desktop, or Gemini CLI).
- * See isStaleEntry for what counts as stale.
- * Returns list of removed entry names.
- */
-export function cleanOldMcpEntries(configPath: string, keepName: string): string[] {
-  try {
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    if (!config.mcpServers) return [];
-    const stale = Object.keys(config.mcpServers).filter(k => isStaleEntry(k, config.mcpServers[k], keepName));
-    if (stale.length === 0) return [];
-    for (const k of stale) delete config.mcpServers[k];
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
-    return stale;
-  } catch {
-    return [];
+type Settings = Record<string, any>;
+
+function requireObject(value: unknown): asserts value is Settings {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Date) {
+    throw new Error('Invalid settings object');
   }
 }
 
-/**
- * Remove stale MCP entries from a Codex CLI TOML config.
- * See isStaleEntry for what counts as stale.
- */
-export function cleanOldCodexMcpEntries(configPath: string, keepName: string): string[] {
+function settingsStat(file: string): fs.Stats | undefined {
   try {
-    const content = fs.readFileSync(configPath, 'utf-8');
-    const config = TOML.parse(content) as Record<string, any>;
-    if (!config.mcp_servers) return [];
-    const stale = Object.keys(config.mcp_servers).filter(k => isStaleEntry(k, config.mcp_servers[k], keepName));
-    if (stale.length === 0) return [];
-    for (const k of stale) delete config.mcp_servers[k];
-    fs.writeFileSync(configPath, TOML.stringify(config as any));
-    return stale;
-  } catch {
-    return [];
+    return fs.lstatSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return undefined;
   }
+}
+
+// Prepare every file for an agent before changing any. Never include parser
+// messages in diagnostics because they may quote private settings.
+function prepareSettings(file: string, agent: string, toml = false) {
+  const original = file;
+  let hint = 'Check file and directory permissions';
+  const report = () => console.error(`  ✗ ${agent} not configured. ${original} — ${hint}, then retry login.`);
+  try {
+    if (settingsStat(original)?.isSymbolicLink()) {
+      hint = 'Repair the broken settings symlink or check its target permissions';
+      file = fs.realpathSync(original);
+      hint = 'Check target permissions';
+    }
+    const before = settingsStat(file);
+    if (original !== file && !before) throw new Error();
+    if (before && !before.isFile()) {
+      hint = 'Use a regular settings file instead of a directory';
+      throw new Error();
+    }
+    const bytes = before ? fs.readFileSync(file) : undefined;
+    hint = `Fix the UTF-8 ${toml ? 'TOML' : 'JSON'} syntax and settings structure`;
+    const source = bytes ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : '';
+    const data = !source.trim() ? {} : toml ? TOML.parse(source) : JSON.parse(source);
+    requireObject(data);
+    const key = toml ? 'mcp_servers' : 'mcpServers';
+    if (key in data) requireObject(data[key]);
+
+    function save(append?: string): boolean {
+      let temp: string | undefined;
+      try {
+        const output = toml ? (append ?? TOML.stringify(data)) : JSON.stringify(data, null, 2) + '\n';
+        if (toml && !isDeepStrictEqual(TOML.parse(output), data)) throw new Error();
+        hint = 'Check directory permissions and free disk space';
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        if (before) fs.accessSync(file, fs.constants.W_OK);
+        const candidate = `${file}.${randomUUID()}.tmp`;
+        const fd = fs.openSync(candidate, 'wx', 0o600);
+        temp = candidate;
+        try {
+          fs.writeFileSync(fd, output);
+          if (before) fs.fchmodSync(fd, before.mode & 0o777);
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        hint = 'Check permissions and stop concurrent settings edits';
+        if (original !== file && fs.realpathSync(original) !== file) throw new Error();
+        const now = settingsStat(file);
+        if (before ? !now?.isFile() || now.dev !== before.dev || now.ino !== before.ino ||
+            now.ctimeMs !== before.ctimeMs || !fs.readFileSync(file).equals(bytes!) : now) {
+          throw new Error();
+        }
+        fs.renameSync(candidate, file);
+        return true;
+      } catch {
+        if (temp) {
+          try { fs.unlinkSync(temp); } catch { /* best effort */ }
+        }
+        report();
+        return false;
+      }
+    }
+    return { data, key, save, source };
+  } catch {
+    report();
+    return null;
+  }
+}
+
+function removeStale(servers: Settings, keepName: string): string[] {
+  const stale = Object.keys(servers).filter(k => isStaleEntry(k, servers[k], keepName));
+  for (const k of stale) delete servers[k];
+  return stale;
+}
+
+function cleanEntries(file: string, keepName: string, toml: boolean): string[] {
+  const config = prepareSettings(file, toml ? 'Codex CLI' : 'MCP', toml);
+  if (!config) return [];
+  const stale = removeStale(config.data[config.key] ?? {}, keepName);
+  return stale.length && config.save() ? stale : [];
+}
+
+export function cleanOldMcpEntries(configPath: string, keepName: string): string[] {
+  return cleanEntries(configPath, keepName, false);
+}
+
+export function cleanOldCodexMcpEntries(configPath: string, keepName: string): string[] {
+  return cleanEntries(configPath, keepName, true);
+}
+
+function configureMcp(config: NonNullable<ReturnType<typeof prepareSettings>>, serverUrl: string, agent: string) {
+  const { data, key, save, source } = config;
+  const servers = data[key] ??= {};
+  const name = mcpNameFromUrl(serverUrl);
+  const stale = removeStale(servers, name);
+  const entry = { command: 'npx', args: proxyArgs(serverUrl, agent) };
+  const existing = servers[name];
+  if (!stale.length && isDeepStrictEqual(existing, entry)) return true;
+  servers[name] = entry;
+  // Appending a new table preserves comments. Validate the combined TOML in save().
+  if (key === 'mcp_servers' && !stale.length && existing === undefined) {
+    return save(source + '\n' + TOML.stringify({ mcp_servers: { [name]: entry } }));
+  }
+  return save();
 }
 
 /** Build the proxy args array for MCP config, including --agent flag. */
@@ -191,78 +277,27 @@ export function configureClaudeDesktop(serverUrl: string, homeDir = os.homedir()
   if (process.platform !== 'darwin') return false;
 
   const configPath = path.join(homeDir, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-  if (!fs.existsSync(path.dirname(configPath))) {
+  try {
+    if (!fs.statSync(path.dirname(configPath)).isDirectory()) throw new Error();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.error(`  ✗ Claude Desktop not configured. Check directory permissions for ${configPath} and retry login.`);
+      return false;
+    }
     console.log('  ⚠ Claude Desktop not found — install it from claude.ai/download, open it once, then re-run setup');
     return false;
   }
 
-  const mcpName = mcpNameFromUrl(serverUrl);
-
-  // Clean stale entries before adding new one
-  cleanOldMcpEntries(configPath, mcpName);
-
-  let config: any = {};
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  } catch {
-    console.log('  ℹ No existing Claude Desktop config — creating fresh');
-  }
-
-  if (!config.mcpServers) config.mcpServers = {};
-
-  config.mcpServers[mcpName] = {
-    command: 'npx',
-    args: proxyArgs(serverUrl, 'claude-desktop'),
-  };
-
-  try {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
-  } catch (err) {
-    console.error(`  ✗ Failed to write Claude Desktop config: ${(err as Error).message}`);
-    return false;
-  }
-  return true;
+  const config = prepareSettings(configPath, 'Claude Desktop');
+  return !!config && configureMcp(config, serverUrl, 'claude-desktop');
 }
 
 export function configureClaudeCode(serverUrl: string, forceStatusLine = false, homeDir = os.homedir()): boolean {
-  const claudeConfigPath = path.join(homeDir, '.claude.json');
-  const mcpName = mcpNameFromUrl(serverUrl);
-
-  // Clean stale entries before adding new one
-  cleanOldMcpEntries(claudeConfigPath, mcpName);
-
-  let config: any = {};
-  try {
-    config = JSON.parse(fs.readFileSync(claudeConfigPath, 'utf-8'));
-  } catch {
-    console.log('  ℹ No existing Claude Code config — creating fresh');
-  }
-
-  if (!config.mcpServers) config.mcpServers = {};
-
-  config.mcpServers[mcpName] = {
-    command: 'npx',
-    args: proxyArgs(serverUrl, 'claude-code'),
-  };
-
-  try {
-    fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2) + '\n');
-  } catch (err) {
-    console.error(`  ✗ Failed to write Claude Code config (~/.claude.json): ${(err as Error).message}`);
-    return false;
-  }
-
-  // Configure statusLine in ~/.claude/settings.json
-  const claudeSettingsDir = path.join(homeDir, '.claude');
-  fs.mkdirSync(claudeSettingsDir, { recursive: true });
-  const claudeSettingsPath = path.join(claudeSettingsDir, 'settings.json');
-  let settings: any = {};
-  try {
-    settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf-8'));
-  } catch {
-    // Fresh settings file — fine
-  }
-
+  const config = prepareSettings(path.join(homeDir, '.claude.json'), 'Claude Code');
+  if (!config || !configureMcp(config, serverUrl, 'claude-code')) return false;
+  const status = prepareSettings(path.join(homeDir, '.claude', 'settings.json'), 'Claude status line');
+  if (!status) return true;
+  const settings = status.data;
   const keyDir = path.join(homeDir, '.riff', 'keys', new URL(serverUrl).hostname);
   const statusCommand = (file: string) =>
     `cat ${path.join(keyDir, file)} 2>/dev/null || echo "riff: connecting..."`;
@@ -270,98 +305,24 @@ export function configureClaudeCode(serverUrl: string, forceStatusLine = false, 
   const isOldDefault = settings.statusLine?.command === statusCommand(LEGACY_STATUS_FILE);
 
   if (!settings.statusLine || isOldDefault || forceStatusLine) {
-    try {
-      settings.statusLine = {
-        ...(isOldDefault ? settings.statusLine : {}),
-        type: 'command',
-        command: statusCommand(STATUS_FILE),
-      };
-      fs.writeFileSync(claudeSettingsPath, JSON.stringify(settings, null, 2) + '\n');
-    } catch (err) {
-      console.error(`  ⚠ Could not configure status line: ${(err as Error).message}`);
-    }
+    settings.statusLine = {
+      ...(isOldDefault ? settings.statusLine : {}),
+      type: 'command',
+      command: statusCommand(STATUS_FILE),
+    };
+    status.save();
   }
-
   return true;
 }
 
-/** Configure Gemini CLI MCP server. Same JSON format as Claude Code. */
 export function configureGeminiCli(serverUrl: string, homeDir = os.homedir()): boolean {
-  const geminiDir = path.join(homeDir, '.gemini');
-  const configPath = path.join(geminiDir, 'settings.json');
-  const mcpName = mcpNameFromUrl(serverUrl);
-
-  try {
-    fs.mkdirSync(geminiDir, { recursive: true });
-  } catch (err) {
-    console.error(`  ✗ Could not create ~/.gemini directory: ${(err as Error).message}`);
-    return false;
-  }
-
-  // Clean stale entries (same JSON format as Claude)
-  cleanOldMcpEntries(configPath, mcpName);
-
-  let config: any = {};
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  } catch {
-    // Fresh config — fine
-  }
-
-  if (!config.mcpServers) config.mcpServers = {};
-
-  config.mcpServers[mcpName] = {
-    command: 'npx',
-    args: proxyArgs(serverUrl, 'gemini-cli'),
-  };
-
-  try {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
-  } catch (err) {
-    console.error(`  ✗ Failed to write Gemini CLI config: ${(err as Error).message}`);
-    return false;
-  }
-  return true;
+  const config = prepareSettings(path.join(homeDir, '.gemini', 'settings.json'), 'Gemini CLI');
+  return !!config && configureMcp(config, serverUrl, 'gemini-cli');
 }
 
-/** Configure Codex CLI MCP server using TOML format. */
 export function configureCodexCli(serverUrl: string, homeDir = os.homedir()): boolean {
-  const codexDir = path.join(homeDir, '.codex');
-  const configPath = path.join(codexDir, 'config.toml');
-  const mcpName = mcpNameFromUrl(serverUrl);
-
-  try {
-    fs.mkdirSync(codexDir, { recursive: true });
-  } catch (err) {
-    console.error(`  ✗ Could not create ~/.codex directory: ${(err as Error).message}`);
-    return false;
-  }
-
-  // Clean stale entries
-  cleanOldCodexMcpEntries(configPath, mcpName);
-
-  let config: Record<string, any> = {};
-  try {
-    const content = fs.readFileSync(configPath, 'utf-8');
-    config = TOML.parse(content) as Record<string, any>;
-  } catch {
-    // Fresh config — fine
-  }
-
-  if (!config.mcp_servers) config.mcp_servers = {};
-
-  config.mcp_servers[mcpName] = {
-    command: 'npx',
-    args: proxyArgs(serverUrl, 'codex-cli'),
-  };
-
-  try {
-    fs.writeFileSync(configPath, TOML.stringify(config as any));
-  } catch (err) {
-    console.error(`  ✗ Failed to write Codex CLI config: ${(err as Error).message}`);
-    return false;
-  }
-  return true;
+  const config = prepareSettings(path.join(homeDir, '.codex', 'config.toml'), 'Codex CLI', true);
+  return !!config && configureMcp(config, serverUrl, 'codex-cli');
 }
 
 /** Print copy-pasteable commands for getting started based on configured agents. */

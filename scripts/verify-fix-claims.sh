@@ -66,4 +66,16 @@ grep -q "expectedVersion" "$ART" || fail "expectedVersion missing in proxy"
 grep -Eq "mode: ?0o600" "$ART"   || fail "0600 atomic write missing in proxy"
 grep -Eq "mode: ?0o600" "$STATUS" || fail "0600 write missing in $STATUS"
 
+# Agent settings may be initialized only on ENOENT and replaced atomically.
+grep -q "code !== 'ENOENT'" "$SETUP" || fail "missing settings read error guard"
+grep -q 'before.isFile()' "$SETUP" || fail "missing settings symlink guard"
+grep -q 'renameSync(candidate, file)' "$SETUP" || fail "missing atomic settings replacement"
+if grep 'writeFileSync(' "$SETUP" | grep -v 'writeFileSync(fd,'; then
+  fail "direct settings write"
+fi
+
+grep -q 'realpathSync(original) !== file' "$SETUP" || fail "settings link target must be rechecked"
+grep -q 'source.trim()' "$SETUP" || fail "blank settings must be accepted"
+grep -q 'if (!status)' "$SETUP" || fail "optional status line must not block MCP setup"
+
 echo "verify-fix-claims: OK"
