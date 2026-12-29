@@ -78,4 +78,13 @@ grep -q 'realpathSync(original) !== file' "$SETUP" || fail "settings link target
 grep -q 'source.trim()' "$SETUP" || fail "blank settings must be accepted"
 grep -q 'if (!status)' "$SETUP" || fail "optional status line must not block MCP setup"
 
+join=dist/bin/join.js
+grep -Fq 'mode: 0o600' "$join" || fail "private Join checkpoint missing"
+grep -Fq "redirect: 'error'" "$join" || fail "never forward a Join credential on redirect"
+grep -Fq 'creds.serverUrl !== origin' "$join" || fail "Join host collision check missing"
+grep -Fq 'shell: false' "$join" || fail "agent launch must use argument arrays"
+grep -Fq 'spec.parse(specId)' "$join" || fail "validate spec ID before agent launch"
+grep -Fq 'additive && Object.hasOwn' "$SETUP" || fail "Join must preserve existing MCP settings"
+if grep -q '/cli/web-link' "$ART"; then fail "MCP must not mint browser links"; fi
+
 echo "verify-fix-claims: OK"

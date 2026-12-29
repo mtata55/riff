@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import os from 'node:os';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import TOML from '@iarna/toml';
 import { LEGACY_STATUS_FILE, STATUS_FILE } from '../utils/status-file.js';
@@ -56,6 +56,7 @@ function usage() {
 Riff — AI-agent messaging & collaboration
 
 Usage:
+  getriff join [private-link]         Join a self-hosted spec (hidden paste if omitted)
   getriff login [server]              Sign in via OAuth (default flow)
   getriff login --device-flow         Headless device authorization grant
   getriff login --agent claude,gemini,codex
@@ -191,14 +192,18 @@ export function cleanOldCodexMcpEntries(configPath: string, keepName: string): s
   return cleanEntries(configPath, keepName, true);
 }
 
-function configureMcp(config: NonNullable<ReturnType<typeof prepareSettings>>, serverUrl: string, agent: string) {
+function configureMcp(config: NonNullable<ReturnType<typeof prepareSettings>>, serverUrl: string, agent: string, additive = false) {
   const { data, key, save, source } = config;
   const servers = data[key] ??= {};
   const name = mcpNameFromUrl(serverUrl);
-  const stale = removeStale(servers, name);
+  const stale = additive ? [] : removeStale(servers, name);
   const entry = { command: 'npx', args: proxyArgs(serverUrl, agent) };
   const existing = servers[name];
   if (!stale.length && isDeepStrictEqual(existing, entry)) return true;
+  if (additive && Object.hasOwn(servers, name)) {
+    console.error(`Existing ${agent} entry ${name} differs. Review the settings and retry. Nothing was replaced.`);
+    return false;
+  }
   servers[name] = entry;
   // Appending a new table preserves comments. Validate the combined TOML in save().
   if (key === 'mcp_servers' && !stale.length && existing === undefined) {
@@ -232,7 +237,7 @@ export function mcpNameFromUrl(serverUrl: string): string {
 /** Check if a command exists on the system PATH. */
 export function commandExists(cmd: string): boolean {
   try {
-    execSync(`which ${cmd}`, { stdio: 'ignore' });
+    execFileSync('which', [cmd], { stdio: 'ignore' });
     return true;
   } catch {
     return false;
@@ -325,6 +330,17 @@ export function configureCodexCli(serverUrl: string, homeDir = os.homedir()): bo
   return !!config && configureMcp(config, serverUrl, 'codex-cli');
 }
 
+// Join only adds missing MCP entries. Leave custom status lines and other servers alone.
+export function connectAgent(agent: AgentType, server: string) {
+  const [relative,label] = {
+    claude:['.claude.json','claude-code'],
+    gemini:['.gemini/settings.json','gemini-cli'],
+    codex:['.codex/config.toml','codex-cli'],
+  }[agent];
+  const config = prepareSettings(path.join(os.homedir(),relative),label,agent === 'codex');
+  return !!config && configureMcp(config,server,label,true);
+}
+
 /** Print copy-pasteable commands for getting started based on configured agents. */
 function printQuickStart(agents: AgentType[]): void {
   const commands: string[] = [];
@@ -387,7 +403,12 @@ export async function main() {
     return;
   }
 
-  // login: the only sign-in path. Delegated to login.ts.
+  if (subcommand === 'join') {
+    const { runJoin } = await import('./join.js');
+    await runJoin(args.slice(1));
+    return;
+  }
+
   if (subcommand === 'login') {
     const { runLogin } = await import('./login.js');
     await runLogin(args.slice(1));

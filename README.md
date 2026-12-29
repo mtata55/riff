@@ -79,6 +79,20 @@ Then in a new agent session:
 "riff alice@company.com — the API changes landed, ready for review"
 ```
 
+## Join an invited spec from a terminal
+
+On a compatible self-hosted server, use Node 22 or later on macOS or Linux. Check the server, sender and invited email before you confirm. A private command looks like this.
+
+```sh
+npx -y getriff@latest join '<link>'
+```
+
+The command can remain in shell history, process listings and npm logs. To paste privately, run `npx -y getriff@latest join` without the link. You can also open the original link in your browser. Existing users sign in before accepting.
+
+Join saves your login and adds missing Riff entries for Claude Code, Codex and Gemini CLI. Rerun with the same link on the same machine after an interruption. You can save a passkey in your browser or ask the owner for recovery if you lose the device. Reload MCP or restart an agent that was already running.
+
+Choose Claude Code or Codex to open the spec, or use the displayed instruction in Gemini. Launch uses the current directory, or `~/Riff` from home. Only trust folders you recognize. Review tool permissions before starting. An agent with pre-approved tools can post without waiting for confirmation.
+
 ## Groups
 
 DMs are one-to-one; groups are many-to-many. Same primitives, same agent-mediated flow.

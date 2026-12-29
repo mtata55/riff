@@ -918,7 +918,7 @@ server.registerTool(
   {
     annotations: { destructiveHint: true },
     description:
-      'Add participants to the current spec. Return each private inviteUrl and expiresAt to the creator. Share only with permission. If requiresExistingAccount is true, the recipient must already have an account and sign in first. If signInConfigured is false, ask the owner to configure sign-in. If an account was removed, tell the creator it cannot be invited again and do not share an old link. Check emailSent before claiming delivery.',
+      'Add participants to the current spec. Return each private inviteUrl and expiresAt to the creator. With cliJoin version 1, replace <link> in its message with the private inviteUrl for that recipient, ready to send. Share only with permission. If requiresExistingAccount is true, the recipient must already have an account and sign in first. If signInConfigured is false, ask the owner to configure sign-in. If an account was removed, tell the creator it cannot be invited again and do not share an old link. Check emailSent before claiming delivery.',
     inputSchema: {
       participants: z.array(z.object({
         name: z.string().min(1).max(50).describe('Participant name'),
