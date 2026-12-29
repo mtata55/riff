@@ -18,6 +18,7 @@
   "files": [
     "dist/bin/setup.js",
     "dist/bin/login.js",
+    "dist/bin/join.js",
     "dist/bin/keystore.js",
     "dist/bin/loopback.js",
     "dist/bin/browser.js",

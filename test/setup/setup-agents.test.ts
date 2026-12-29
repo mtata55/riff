@@ -4,16 +4,19 @@
  * Tests that configureGeminiCli and configureCodexCli write
  * correct config files in the right format for each agent.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { runLogin } from '../../src/bin/login.js';
+import * as keystore from '../../src/bin/keystore.js';
 import TOML from '@iarna/toml';
 import {
   configureGeminiCli,
   configureCodexCli,
   configureClaudeCode,
+  configureClaudeDesktop,
   cleanOldMcpEntries,
   cleanOldCodexMcpEntries,
   mcpNameFromUrl,
@@ -340,5 +343,126 @@ describe('isDirectExecution', () => {
     fs.writeFileSync(otherPath, '// test runner\n');
 
     expect(isDirectExecution(otherPath, pathToFileURL(actualEntryPath).href)).toBe(false);
+  });
+});
+
+describe('settings safety', () => {
+  const server = 'https://example.com';
+  const claude = () => configureClaudeCode(server, false, tmpHome);
+  const gemini = () => configureGeminiCli(server, tmpHome);
+  const codex = () => configureCodexCli(server, tmpHome);
+  const desktop = () => configureClaudeDesktop(server, tmpHome);
+
+  afterEach(() => vi.restoreAllMocks());
+
+  const cases: [string, () => boolean][] = [
+    ['.claude.json', claude],
+    ['.claude/settings.json', claude],
+    ['.gemini/settings.json', gemini],
+    ['.codex/config.toml', codex],
+  ];
+  if (process.platform === 'darwin') {
+    cases.push(['Library/Application Support/Claude/claude_desktop_config.json', desktop]);
+  }
+
+  for (const [relative, configure] of cases) {
+    for (const failure of ['malformed', 'unreadable']) {
+      it(`leaves ${failure} ${relative} untouched and names the file`, () => {
+        const file = path.join(tmpHome, relative);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const original = failure === 'malformed' ? '[private setting' :
+          relative.endsWith('toml') ? 'keep = true' : '{"keep":true}';
+        fs.writeFileSync(file, original);
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const read = vi.spyOn(fs, 'readFileSync');
+        if (failure === 'unreadable') {
+          read.mockImplementationOnce(() => { throw Object.assign(new Error(), { code: 'EACCES' }); });
+        }
+        expect(configure()).toBe(relative === '.claude/settings.json');
+        read.mockRestore();
+        expect(fs.readFileSync(file, 'utf8')).toBe(original);
+        expect(error).toHaveBeenCalledWith(expect.stringContaining(file));
+        expect(error.mock.calls.flat().join(' ')).toContain('not configured');
+        expect(error.mock.calls.flat().join(' ')).not.toContain('private setting');
+        if (relative === '.claude/settings.json') {
+          expect(JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude.json'), 'utf8')).mcpServers['riff-example-com']).toBeDefined();
+        }
+      });
+    }
+  }
+
+  it('keeps login successful and configures the next agent after a settings error', async () => {
+    vi.spyOn(os, 'homedir').mockReturnValue(tmpHome);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const save = vi.spyOn(keystore, 'save').mockResolvedValue(undefined);
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ expires_in: 60, interval: 0 }))
+      .mockResolvedValueOnce(Response.json({ access_token: 'fixture' }));
+    const broken = path.join(tmpHome, '.claude.json');
+    fs.writeFileSync(broken, '{');
+    await expect(runLogin([server, '--device-flow', '--agent', 'claude,gemini'])).resolves.toBeUndefined();
+    expect(save).toHaveBeenCalledOnce();
+    expect(fs.readFileSync(broken, 'utf8')).toBe('{');
+    expect(fs.existsSync(path.join(tmpHome, '.gemini/settings.json'))).toBe(true);
+  });
+
+  it('rejects unexpected shapes, invalid encoding and empty JSON', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const file = path.join(tmpHome, '.claude.json');
+    for (const value of ['null', '[]', '{"mcpServers":[]}', Buffer.from([255])]) {
+      fs.writeFileSync(file, value);
+      expect(claude()).toBe(false);
+      expect(fs.readFileSync(file)).toEqual(Buffer.from(value));
+    }
+  });
+
+  it('refuses dangling links and atomically updates live targets during cleanup and setup', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const file = path.join(tmpHome, '.claude.json');
+    const target = path.join(tmpHome, 'target');
+    fs.symlinkSync(target, file);
+    expect(claude()).toBe(false);
+    expect(fs.existsSync(target)).toBe(false);
+    const original = '{"mcpServers":{"spec-collab":{}}}';
+    fs.writeFileSync(target, original);
+    fs.chmodSync(target, 0o640);
+    expect(cleanOldMcpEntries(file, 'riff')).toEqual(['spec-collab']);
+    expect(claude()).toBe(true);
+    expect(fs.readlinkSync(file)).toBe(target);
+    expect(fs.statSync(target).mode & 0o777).toBe(0o640);
+    expect(JSON.parse(fs.readFileSync(target, 'utf8')).mcpServers['riff-example-com']).toBeDefined();
+  });
+
+  it('accepts blank JSON settings', () => {
+    for (const blank of ['', '  \n']) {
+      fs.writeFileSync(path.join(tmpHome, '.claude.json'), blank);
+      expect(claude()).toBe(true);
+    }
+  });
+
+  it('preserves mode and comments on add and repeated login', () => {
+    const file = path.join(tmpHome, '.codex/config.toml');
+    fs.mkdirSync(path.dirname(file));
+    const original = '# keep\nmodel = "example" # inline\n';
+    fs.writeFileSync(file, original);
+    fs.chmodSync(file, 0o640);
+    expect(codex()).toBe(true);
+    expect(codex()).toBe(true);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o640);
+    expect(fs.readFileSync(file, 'utf8').startsWith(original)).toBe(true);
+  });
+
+  it('keeps stale entries and removes the temporary file if rename fails', () => {
+    const file = path.join(tmpHome, '.codex/config.toml');
+    fs.mkdirSync(path.dirname(file));
+    const original = '[mcp_servers.spec-collab]\ncommand="old"\n';
+    fs.writeFileSync(file, original);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error(); });
+    expect(cleanOldCodexMcpEntries(file, 'riff')).toEqual([]);
+    expect(codex()).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+    expect(fs.readdirSync(path.dirname(file))).toEqual(['config.toml']);
   });
 });
