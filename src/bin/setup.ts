@@ -34,13 +34,13 @@ const DEFAULT_SERVER = 'https://app.getriff.org';
  * the current dist-tag resolved to on each proxy startup — a live
  * supply-chain channel. We now read our own package.json once at module
  * load and bake the exact version string into every MCP config we write.
- * Operators who want to upgrade must re-run `getriff login`.
+ * Login and Join pin the proxy to an installed release.
  */
 const PINNED_VERSION: string = (() => {
   try {
     const pkgPath = new URL('../../package.json', import.meta.url);
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
-    if (pkg.version && /^\d+\.\d+\.\d+/.test(pkg.version)) return pkg.version;
+    if (pkg.version && /^\d+\.\d+\.\d+$/.test(pkg.version)) return pkg.version;
   } catch { /* fall through */ }
   // Fail loud rather than silently write @latest. If package.json can't be
   // read, the install is broken in a way the operator needs to see.
@@ -192,6 +192,25 @@ export function cleanOldCodexMcpEntries(configPath: string, keepName: string): s
   return cleanEntries(configPath, keepName, true);
 }
 
+// Recognize only the exact proxy invocation we generate. Extra settings
+// belong to the user and survive a pin update.
+function matchingPin(existing: unknown, expectedArgs: string[]): string | undefined {
+  if (!existing || typeof existing !== 'object' || Array.isArray(existing)) return;
+  const { command, args } = existing as Settings;
+  if (command !== 'npx' || !Array.isArray(args) || args.length !== expectedArgs.length) return;
+  if (!expectedArgs.every((arg, i) => i === 1 || args[i] === arg)) return;
+  if (typeof args[1] !== 'string') return;
+  return /^getriff@((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(args[1])?.[1];
+}
+
+function isOlderPin(version: string): boolean {
+  const current = PINNED_VERSION.split('.');
+  for (const [i, part] of version.split('.').entries()) {
+    if (part !== current[i]) return BigInt(part) < BigInt(current[i]);
+  }
+  return false;
+}
+
 function configureMcp(config: NonNullable<ReturnType<typeof prepareSettings>>, serverUrl: string, agent: string, additive = false) {
   const { data, key, save, source } = config;
   const servers = data[key] ??= {};
@@ -201,6 +220,12 @@ function configureMcp(config: NonNullable<ReturnType<typeof prepareSettings>>, s
   const existing = servers[name];
   if (!stale.length && isDeepStrictEqual(existing, entry)) return true;
   if (additive && Object.hasOwn(servers, name)) {
+    const version = matchingPin(existing, entry.args);
+    if (version) {
+      if (!isOlderPin(version)) return true;
+      existing.args[1] = PINNED_PACKAGE_SPEC;
+      return save();
+    }
     console.error(`Existing ${agent} entry ${name} differs. Review the settings and retry. Nothing was replaced.`);
     return false;
   }
@@ -216,8 +241,8 @@ function configureMcp(config: NonNullable<ReturnType<typeof prepareSettings>>, s
 function proxyArgs(serverUrl: string, agentName?: string): string[] {
   // PST-2026-007: pin to exact version. Floating @latest was writing a
   // persistent auto-update channel into every agent's MCP config —
-  // compromised npm tag → RCE on every next agent session. Operators who
-  // want a new version must re-run `getriff login`.
+  // compromised npm tag → RCE on every next agent session. Operators
+  // can update the pin by running login or joining a spec.
   const args = ['-y', PINNED_PACKAGE_SPEC, 'proxy', serverUrl];
   if (agentName) args.push('--agent', agentName);
   return args;
