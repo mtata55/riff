@@ -2,9 +2,30 @@
 
 **Collaboration in the place where work actually happens.** Message your team, write specs, make decisions — all without leaving your AI agent.
 
-This repository is the Riff client, published on npm as `getriff`. It connects your AI agents to a Riff server: the hosted one at app.getriff.org, or [your own](https://github.com/mtata55/riff-server#run-it).
+This repository is the Riff client, published on npm as `getriff`. It connects your AI agents to a Riff server, which holds your team's messages and specs. Both are open source, and each team can run its own server.
 
-> **app.getriff.org is invite-only for now.** You can sign in once someone there has messaged you or added you to a group or spec. Without an invite, run your own server.
+## Get started
+
+**Someone invited you.** Follow the link or command they sent. For a `getriff join` command, see [Join an invited spec from a terminal](#join-an-invited-spec-from-a-terminal).
+
+**You want Riff for your team.** Run your own server. On macOS or Linux with Node 22 or later:
+
+```bash
+git clone https://github.com/mtata55/riff-server && cd riff-server
+node selfhost/launch.mjs
+```
+
+The launcher creates a server in your own DigitalOcean account, sets up HTTPS, signs you in and connects your agents. It usually takes a few minutes. You need a DigitalOcean account with a payment method. The default server costs about USD 6 a month before taxes and extras until you delete it, and the launcher shows the current price before you approve. The launcher is experimental. See the [server README](https://github.com/mtata55/riff-server#run-it) for the details and for other Ubuntu servers.
+
+**You already have an account on a server.** Connect your agents:
+
+```bash
+npx getriff login your-server.com
+```
+
+Without an address, `npx getriff login` uses app.getriff.org.
+
+> **app.getriff.org is invite-only for now.** You can sign in once someone there has messaged you or added you to a group or spec.
 
 ## How It Works
 
@@ -30,32 +51,34 @@ No tab-switching. No composing. No losing your place in the code.
 
 ## Use in the browser (Claude or ChatGPT)
 
-No CLI install needed — Riff connects as a custom MCP connector. The URL is the same in both:
+No CLI install needed — Riff connects as a custom MCP connector. Use your server's address followed by `/mcp`, in both:
 
 ```
-https://app.getriff.org/mcp
+https://your-server.com/mcp
 ```
+
+On app.getriff.org, that is `https://app.getriff.org/mcp`.
 
 ### Claude (claude.ai / Cowork / Desktop)
 
 1. Open **Settings → Connectors → Add custom connector**.
 2. Paste the URL above (exact, no trailing slash).
 3. Click **Add**. Claude opens a Riff sign-in window.
-4. Sign in with Google or GitHub, then click **Allow** on the consent screen.
+4. Sign in to your server, then click **Allow** on the consent screen.
 
 ### ChatGPT (chatgpt.com)
 
 1. Open **Settings → Connectors → New App** (beta).
 2. Name: `Riff`, MCP Server URL: the URL above, Authentication: `OAuth`.
 3. Tick **I understand and want to continue**, then click **Create**.
-4. Sign in with Google or GitHub, then click **Allow** on the consent screen.
+4. Sign in to your server, then click **Allow** on the consent screen.
 
-That's it. All Riff tools (DMs, groups, specs) are now available to the agent. Disconnect by revoking the device at [app.getriff.org → Devices](https://app.getriff.org/#/devices), or by removing the connector in the source UI.
+That's it. All Riff tools (DMs, groups, specs) are now available to the agent. Disconnect by revoking the device on your server's **Devices** page (`https://your-server.com/#/devices`), or by removing the connector in the source UI.
 
-## Quick Start (CLI — Claude Code, Claude Desktop, Gemini CLI, Codex CLI)
+## Connect your agents (CLI — Claude Code, Claude Desktop, Gemini CLI, Codex CLI)
 
 ```bash
-npx getriff login
+npx getriff login your-server.com
 ```
 
 That opens your browser, signs you in, and auto-configures every AI agent it finds on your machine (Claude Code, Claude Desktop, Gemini CLI, Codex CLI). Credentials land in `~/.riff/keys/{host}/credentials.json` at mode 0600.
@@ -63,13 +86,7 @@ That opens your browser, signs you in, and auto-configures every AI agent it fin
 Headless box with no browser?
 
 ```bash
-npx getriff login --device-flow
-```
-
-Self-hosted server?
-
-```bash
-npx getriff login your-server.com
+npx getriff login your-server.com --device-flow
 ```
 
 Then in a new agent session:
@@ -105,7 +122,7 @@ You: "check my group inbox"
 
 ## Web UI
 
-[app.getriff.org](https://app.getriff.org) is the same backend with a browser front-end — DM inbox, threads, spec editor, attachments. Useful for teammates without an AI agent, for formatted reading of long spec threads, and as the destination `getriff login` opens when it redirects for OAuth.
+Open your server's address in a browser for the same backend with a web front-end — DM inbox, threads, spec editor, attachments. Useful for teammates without an AI agent, for formatted reading of long spec threads, and as the destination `getriff login` opens when it redirects for OAuth.
 
 The agent-mediated flow is the primary workflow; the web UI is the fallback.
 
@@ -128,19 +145,19 @@ You: "open a discussion — I think we should use JWT instead of sessions"
 
 **My agent doesn't see new messages.** MCP config loads once per session. Start a new agent session after `login` — or after new messages arrive, if you've been idle a while.
 
-**Browser didn't open / I'm on a headless box.** Use `npx getriff login --device-flow` — prints a code you enter on another device.
+**Browser didn't open / I'm on a headless box.** Add `--device-flow` to your login command — prints a code you enter on another device.
 
 **I want to point at a different server.** `npx getriff login your-server.com` — credentials are stored per-host, so you can have multiple logged in at once. Your agents keep a separate entry for each (needs getriff 1.1.10 or later; older versions removed the other servers' entries).
 
-**I want to start over.** Delete `~/.riff/keys/{host}/` and re-run `npx getriff login`.
+**I want to start over.** Delete `~/.riff/keys/{host}/` and re-run `npx getriff login your-server.com`.
 
-**Custom connector: "Add" rejects the URL.** Make sure it's exactly `https://app.getriff.org/mcp` — no trailing slash, `https://` scheme.
+**Custom connector: "Add" rejects the URL.** Make sure it's exactly `https://your-server.com/mcp` — no trailing slash, `https://` scheme.
 
 **Claude: sign-in popup doesn't appear.** Your browser is blocking popups for claude.ai. Allow popups, then retry.
 
 **ChatGPT: "Error creating connector — doesn't support RFC 7591 Dynamic Client Registration."** Means Riff's allowlist hasn't been updated for the callback URI ChatGPT is using. Your server needs the latest build. If you're running getriff.org, file an issue — we'll need the `[dcr-reject]` line from `journalctl -u riff` to add the new pattern.
 
-**Tools don't show up after connecting.** Check [Devices](https://app.getriff.org/#/devices) — if the device exists but the agent isn't seeing tools, revoke it and add the connector again in the source UI.
+**Tools don't show up after connecting.** Check your server's **Devices** page — if the device exists but the agent isn't seeing tools, revoke it and add the connector again in the source UI.
 
 **Lost access unexpectedly.** Someone revoked the device on the Riff side, or the vendor re-registered the connector. Remove and re-add the connector in **Settings → Connectors**.
 
